@@ -1232,9 +1232,34 @@ bool IsAllAuthorsAutomaticallyAssociated(MARC::Record * const marc_record) {
 }
 
 
+MARC::Record CreateMarcRecord(const MetadataRecord &metadata_record) {
+    MARC::Record::TypeOfRecord type;
+    MARC::Record::BibliographicLevel level;
+
+    if (metadata_record.item_type_ == "podcast") {
+        type = MARC::Record::TypeOfRecord::NONMUSICAL_SOUND_RECORDING;
+        level = MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART;
+    }
+    else if (metadata_record.item_type_ == "blogPost") {
+        type = MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL;
+        level = MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART;
+    }
+    else if (metadata_record.item_type_ == "videoRecording") {
+        type = MARC::Record::TypeOfRecord::PROJECTED_MEDIUM;
+        level = MARC::Record::BibliographicLevel::MONOGRAPH_OR_ITEM;
+    }
+    else {
+        type = MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL;
+        level = MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART;
+    }
+
+    return MARC::Record(type, level);
+}
+
+
 void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record, const ConversionParams &parameters,
                                           MARC::Record * const marc_record, std::string * const marc_record_hash) {
-    *marc_record = MARC::Record(MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL, MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART);
+    *marc_record = CreateMarcRecord(metadata_record);
 
     // Control fields (001 depends on the hash of the record, so it's generated towards the end)
     marc_record->insertField("003", parameters.group_params_.isil_);
@@ -1348,6 +1373,16 @@ void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record,
         }
     }
 
+    if ((item_type == "podcast" or item_type == "blogPost" or item_type == "videoRecording")) {
+        MARC::Subfields _500_subfields;
+        std::string _500_a_content;
+        unsigned current_year, current_month, current_day;
+        TimeUtil::GetCurrentDate(&current_year, &current_month, &current_day);
+        _500_a_content = "Gesehen am " + std::to_string(current_day) + "." + std::to_string(current_month) + "." + std::to_string(current_year);
+        _500_subfields.appendSubfield('a', _500_a_content);
+        marc_record->insertField("500", _500_subfields);
+    }
+
     // Review-specific modifications
     if (item_type == "review" or item_type == "review_note") {
         marc_record->insertField(
@@ -1407,6 +1442,21 @@ void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record,
         marc_record->insertField("773", _773_subfields, '0', '8');
     else
         marc_record->insertField("773", _773_subfields);
+
+    if (not date.empty() and (item_type == "podcast" or item_type == "blogPost" or item_type == "videoRecording")) {
+        MARC::Subfields _773_18_subfields;
+        unsigned date_year, month, day, hour, minute, second;
+        int hour_offset, minute_offset;
+        bool is_definitely_zulu_time;
+        const unsigned parsed_fields = TimeUtil::StringToBrokenDownTime(date, &date_year, &month, &day, &hour, &minute, &second,
+                                                                        &hour_offset, &minute_offset, &is_definitely_zulu_time);
+        if (parsed_fields > 0 and date_year and month and day) {
+            _773_18_subfields.appendSubfield('g', "year:" + std::to_string(date_year));
+            _773_18_subfields.appendSubfield('g', "month:" + std::to_string(month));
+            _773_18_subfields.appendSubfield('g', "day:" + std::to_string(day));
+            marc_record->insertField("773", _773_18_subfields, '1', '8');
+        }
+    }
 
     // Differentiating information about source (see BSZ Konkordanz MARC 936)
     MARC::Subfields _936_subfields;
