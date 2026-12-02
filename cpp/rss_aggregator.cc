@@ -61,13 +61,23 @@ const int ERROR_DOWNLOAD(-10);
 const int ERROR_PARSING(-11);
 
 
+struct OpenGraphInfo {
+    std::string description_;
+    std::string image_;
+
+    OpenGraphInfo(const std::string description, const std::string image): description_(description), image_(image) { }
+};
+
+
 struct HarvestedRSSItem {
     SyndicationFormat::Item item_;
+    OpenGraphInfo open_graph_info_;
     std::string feed_title_;
     std::string feed_url_;
 
-    HarvestedRSSItem(const SyndicationFormat::Item item, const std::string feed_title, const std::string feed_url)
-        : item_(item), feed_title_(feed_title), feed_url_(feed_url) { }
+    HarvestedRSSItem(const SyndicationFormat::Item item, const OpenGraphInfo open_graph_info, const std::string feed_title,
+                     const std::string feed_url)
+        : item_(item), open_graph_info_(open_graph_info), feed_title_(feed_title), feed_url_(feed_url) { }
 };
 
 
@@ -126,7 +136,8 @@ std::string GetChannelDescEntry(const std::string &subsystem_type, const std::st
 
 void WriteRSSFeedXMLOutput(const std::string &subsystem_type, const std::vector<HarvestedRSSItem> &harvested_items,
                            XmlWriter * const xml_writer) {
-    xml_writer->openTag("rss", { { "version", "2.0" }, { "xmlns:tuefind", "https://github.com/ubtue/tuefind" } });
+    xml_writer->openTag(
+        "rss", { { "version", "2.0" }, { "xmlns:tuefind", "https://github.com/ubtue/tuefind" }, { "xmlns:og", "https://ogp.me/ns#" } });
     xml_writer->openTag("channel");
     xml_writer->writeTagsWithData("title", GetChannelDescEntry(subsystem_type, "title"));
     xml_writer->writeTagsWithData("link", GetChannelDescEntry(subsystem_type, "link"));
@@ -150,6 +161,13 @@ void WriteRSSFeedXMLOutput(const std::string &subsystem_type, const std::vector<
         xml_writer->writeTagsWithData("guid", harvested_item.item_.getId());
         xml_writer->writeTagsWithData("tuefind:rss_title", harvested_item.feed_title_);
         xml_writer->writeTagsWithData("tuefind:rss_url", harvested_item.feed_url_);
+
+        if (!harvested_item.open_graph_info_.description_.empty())
+            xml_writer->writeTagsWithData("og:description", harvested_item.open_graph_info_.description_);
+
+        if (!harvested_item.open_graph_info_.image_.empty())
+            xml_writer->writeTagsWithData("og:image", harvested_item.open_graph_info_.image_);
+
         xml_writer->closeTag("item", /* suppress_indent */ false);
     }
 
@@ -282,14 +300,15 @@ size_t SelectItems(const std::string &subsystem_type, DbConnection * const db_co
     const std::string CUTOFF_DATETIME(SqlUtil::TimeTToDatetime(std::time(nullptr) - HARVEST_TIME_WINDOW * 86400));
     for (const auto &[feed_id, feed_name_and_url] : feed_ids_to_names_and_urls_map) {
         db_connection->queryOrDie(
-            "SELECT item_title,item_description,item_url,item_id,pub_date FROM tuefind_rss_items "
+            "SELECT item_title,item_description,item_url,item_id,pub_date,og_image,og_description FROM tuefind_rss_items "
             "WHERE pub_date >= '"
             + CUTOFF_DATETIME + "' AND rss_feeds_id = " + feed_id + " ORDER BY pub_date DESC");
         DbResultSet result_set(db_connection->getLastResultSet());
         while (const DbRow row = result_set.getNextRow())
             harvested_items->emplace_back(SyndicationFormat::Item(row["item_title"], row["item_description"], row["item_url"],
                                                                   row["item_id"], SqlUtil::DatetimeToTimeT(row["pub_date"])),
-                                          feed_name_and_url.name_, feed_name_and_url.url_);
+                                          OpenGraphInfo(row["og_description"], row["og_image"]), feed_name_and_url.name_,
+                                          feed_name_and_url.url_);
     }
 
     return harvested_items->size();
