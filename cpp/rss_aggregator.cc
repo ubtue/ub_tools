@@ -324,7 +324,7 @@ int ProcessArticles(DbConnection * const db_connection, Downloader * const downl
 
     LOG_INFO("Get list of articles to download directly for further analysis...");
     db_connection->queryOrDie(
-        "SELECT * FROM tuefind_rss_items LEFT JOIN tuefind_rss_feeds ON tuefind_rss_items.rss_feed_id = tuefind_rss_feeds.id "
+        "SELECT * FROM tuefind_rss_items LEFT JOIN tuefind_rss_feeds ON tuefind_rss_items.rss_feeds_id = tuefind_rss_feeds.id "
         // Only if feed as whole is active and also the per-article lookup is active
         "WHERE tuefind_rss_feeds.active = '1' AND tuefind_rss_feeds.active_article_lookup = '1' "
         // Only if lookup has not been processed yet
@@ -353,10 +353,10 @@ int ProcessArticles(DbConnection * const db_connection, Downloader * const downl
         const auto metadata(parser.getOpenGraphMetadata());
         std::string query("UPDATE tuefind_rss_items SET ");
         if (metadata.contains("og:image")) {
-            query += "og_image='" + metadata.at("og:image") + "', ";
+            query += "og_image='" + db_connection->escapeString(metadata.at("og:image")) + "', ";
         }
         if (metadata.contains("og:description")) {
-            query += "og_summary='" + metadata.at("og:description") + "', ";
+            query += "og_description='" + db_connection->escapeString(metadata.at("og:description")) + "', ";
         }
         query += " article_lookup_time = NOW() WHERE id=" + row["id"] + ";";
 
