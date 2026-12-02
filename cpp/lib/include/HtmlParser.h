@@ -109,6 +109,8 @@ public:
          */
         std::string toString() const;
 
+        const std::string &at(const std::string &attrib_name) const { return map_.at(attrib_name); }
+        bool contains(const std::string &key) const { return map_.contains(key); }
         const_iterator find(const std::string &key) const { return map_.find(key); }
         const_iterator begin() const { return map_.begin(); }
         const_iterator end() const { return map_.end(); }
@@ -123,6 +125,7 @@ public:
         unsigned lineno_;
         std::string error_message_;
         const AttributeMap *attribute_map_; // only non-nullptr if type_ == OPENING_TAG
+
     public:
         /** Construct a chunk. */
         Chunk(const unsigned type, const std::string &text, const unsigned lineno, const AttributeMap * const attribute_map = nullptr)
@@ -189,6 +192,7 @@ private:
 class MetaTagExtractor : public HtmlParser {
     std::list<std::string> meta_tag_names_;                           // we're only interested in meta tags with these names
     std::list<std::pair<std::string, std::string> > &extracted_data_; // where to put what we find
+
 public:
     MetaTagExtractor(const std::string &document_source, const std::string &meta_tag_name,
                      std::list<std::pair<std::string, std::string> > * const extracted_data)
@@ -207,6 +211,7 @@ public:
 class HttpEquivExtractor : public HtmlParser {
     std::list<std::string> meta_tag_names_;                           // we're only interested in meta tags with these names
     std::list<std::pair<std::string, std::string> > &extracted_data_; // where to put what we find
+
 public:
     HttpEquivExtractor(const std::string &document_source, const std::string &meta_tag_name,
                        std::list<std::pair<std::string, std::string> > * const extracted_data)
@@ -285,8 +290,8 @@ public:
     UrlExtractorParser(const std::string &document_source, const bool accept_frame_tags, const bool ignore_image_tags,
                        const bool clean_up_anchor_text, std::list<UrlAndAnchorText> * const urls, std::string * const base_url)
         : HtmlParser(
-            document_source, /* http_header_charset = */ "",
-            HtmlParser::OPENING_TAG | HtmlParser::CLOSING_TAG | HtmlParser::WORD | HtmlParser::PUNCTUATION | HtmlParser::WHITESPACE),
+              document_source, /* http_header_charset = */ "",
+              HtmlParser::OPENING_TAG | HtmlParser::CLOSING_TAG | HtmlParser::WORD | HtmlParser::PUNCTUATION | HtmlParser::WHITESPACE),
           accept_frame_tags_(accept_frame_tags), ignore_image_tags_(ignore_image_tags), clean_up_anchor_text_(clean_up_anchor_text),
           urls_(*urls), base_url_(*base_url), opening_a_tag_seen_(false) { }
 
