@@ -343,6 +343,7 @@ int ProcessArticles(DbConnection * const db_connection, Downloader * const downl
         if (not downloader->newUrl(row["item_url"])) {
             LOG_WARNING("Failed to download the article \"" + row["item_url"] + "\": " + downloader->getLastErrorMessage());
             ++number_articles_with_error;
+            continue;
         }
 
         // Parse HTML Meta Attributes
