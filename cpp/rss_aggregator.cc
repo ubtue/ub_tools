@@ -136,8 +136,7 @@ std::string GetChannelDescEntry(const std::string &subsystem_type, const std::st
 
 void WriteRSSFeedXMLOutput(const std::string &subsystem_type, const std::vector<HarvestedRSSItem> &harvested_items,
                            XmlWriter * const xml_writer) {
-    xml_writer->openTag(
-        "rss", { { "version", "2.0" }, { "xmlns:tuefind", "https://github.com/ubtue/tuefind" }, { "xmlns:og", "https://ogp.me/ns#" } });
+    xml_writer->openTag("rss", { { "version", "2.0" }, { "xmlns:tuefind", "https://github.com/ubtue/tuefind" } });
     xml_writer->openTag("channel");
     xml_writer->writeTagsWithData("title", GetChannelDescEntry(subsystem_type, "title"));
     xml_writer->writeTagsWithData("link", GetChannelDescEntry(subsystem_type, "link"));
@@ -152,9 +151,13 @@ void WriteRSSFeedXMLOutput(const std::string &subsystem_type, const std::vector<
 
         xml_writer->writeTagsWithData("link", harvested_item.item_.getLink());
 
-        const auto description(HtmlUtil::ShortenText(harvested_item.item_.getDescription(), /*max_length = */ 500));
-        if (not description.empty())
-            xml_writer->writeTagsWithData("description", description);
+        if (!harvested_item.open_graph_info_.description_.empty())
+            xml_writer->writeTagsWithData("description", harvested_item.open_graph_info_.description_);
+        else {
+            const auto description(HtmlUtil::ShortenText(harvested_item.item_.getDescription(), /*max_length = */ 500));
+            if (not description.empty())
+                xml_writer->writeTagsWithData("description", description);
+        }
 
         xml_writer->writeTagsWithData("pubDate",
                                       TimeUtil::TimeTToString(harvested_item.item_.getPubDate(), TimeUtil::RFC822_FORMAT, TimeUtil::UTC));
@@ -162,11 +165,12 @@ void WriteRSSFeedXMLOutput(const std::string &subsystem_type, const std::vector<
         xml_writer->writeTagsWithData("tuefind:rss_title", harvested_item.feed_title_);
         xml_writer->writeTagsWithData("tuefind:rss_url", harvested_item.feed_url_);
 
-        if (!harvested_item.open_graph_info_.description_.empty())
-            xml_writer->writeTagsWithData("og:description", harvested_item.open_graph_info_.description_);
-
-        if (!harvested_item.open_graph_info_.image_.empty())
-            xml_writer->writeTagsWithData("og:image", harvested_item.open_graph_info_.image_);
+        if (!harvested_item.open_graph_info_.image_.empty()) {
+            xml_writer->addAttribute("url", harvested_item.open_graph_info_.image_);
+            xml_writer->addAttribute("type", "image/jpeg");
+            xml_writer->openTag("enclosure");
+            xml_writer->closeTag("enclosure");
+        }
 
         xml_writer->closeTag("item", /* suppress_indent */ false);
     }
