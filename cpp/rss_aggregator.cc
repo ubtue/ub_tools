@@ -30,6 +30,7 @@
 #include "Downloader.h"
 #include "EmailSender.h"
 #include "FileUtil.h"
+#include "HtmlParser.h"
 #include "HtmlUtil.h"
 #include "IniFile.h"
 #include "RegexMatcher.h"
@@ -60,13 +61,23 @@ const int ERROR_DOWNLOAD(-10);
 const int ERROR_PARSING(-11);
 
 
+struct OpenGraphInfo {
+    std::string description_;
+    std::string image_;
+
+    OpenGraphInfo(const std::string description, const std::string image): description_(description), image_(image) { }
+};
+
+
 struct HarvestedRSSItem {
     SyndicationFormat::Item item_;
+    OpenGraphInfo open_graph_info_;
     std::string feed_title_;
     std::string feed_url_;
 
-    HarvestedRSSItem(const SyndicationFormat::Item item, const std::string feed_title, const std::string feed_url)
-        : item_(item), feed_title_(feed_title), feed_url_(feed_url) { }
+    HarvestedRSSItem(const SyndicationFormat::Item item, const OpenGraphInfo open_graph_info, const std::string feed_title,
+                     const std::string feed_url)
+        : item_(item), open_graph_info_(open_graph_info), feed_title_(feed_title), feed_url_(feed_url) { }
 };
 
 
@@ -84,6 +95,30 @@ const std::map<std::string, ChannelDesc> subsystem_type_to_channel_desc_map = {
     { "ixtheo", ChannelDesc("IxTheo Aggregator", "https://ixtheo.de/") },
     { "krimdok", ChannelDesc("KrimDok Aggregator", "https://krimdok.uni-tuebingen.de/") },
 };
+
+
+class HtmlOpenGraphParser : public HtmlParser {
+    std::map<std::string, std::string> values_;
+
+public:
+    HtmlOpenGraphParser(const std::string &document, const std::string &http_header_charset)
+        : HtmlParser(document, http_header_charset, HtmlParser::OPENING_TAG) { }
+    virtual void notify(const HtmlParser::Chunk &chunk);
+
+    std::map<std::string, std::string> getOpenGraphMetadata() { return values_; }
+};
+
+
+void HtmlOpenGraphParser::notify(const HtmlParser::Chunk &chunk) {
+    if (chunk.type_ == HtmlParser::OPENING_TAG and chunk.text_ == "meta") {
+        if (chunk.attribute_map_->contains("property") && chunk.attribute_map_->contains("content")) {
+            const std::string property_id(chunk.attribute_map_->at("property"));
+            if (StringUtil::StartsWith(property_id, "og:")) {
+                values_[property_id] = chunk.attribute_map_->at("content");
+            }
+        }
+    }
+}
 
 
 std::string GetChannelDescEntry(const std::string &subsystem_type, const std::string &entry) {
@@ -116,15 +151,27 @@ void WriteRSSFeedXMLOutput(const std::string &subsystem_type, const std::vector<
 
         xml_writer->writeTagsWithData("link", harvested_item.item_.getLink());
 
-        const auto description(HtmlUtil::ShortenText(harvested_item.item_.getDescription(), /*max_length = */ 500));
-        if (not description.empty())
-            xml_writer->writeTagsWithData("description", description);
+        if (!harvested_item.open_graph_info_.description_.empty())
+            xml_writer->writeTagsWithData("description", harvested_item.open_graph_info_.description_);
+        else {
+            const auto description(HtmlUtil::ShortenText(harvested_item.item_.getDescription(), /*max_length = */ 500));
+            if (not description.empty())
+                xml_writer->writeTagsWithData("description", description);
+        }
 
         xml_writer->writeTagsWithData("pubDate",
                                       TimeUtil::TimeTToString(harvested_item.item_.getPubDate(), TimeUtil::RFC822_FORMAT, TimeUtil::UTC));
         xml_writer->writeTagsWithData("guid", harvested_item.item_.getId());
         xml_writer->writeTagsWithData("tuefind:rss_title", harvested_item.feed_title_);
         xml_writer->writeTagsWithData("tuefind:rss_url", harvested_item.feed_url_);
+
+        if (!harvested_item.open_graph_info_.image_.empty()) {
+            xml_writer->addAttribute("url", harvested_item.open_graph_info_.image_);
+            xml_writer->addAttribute("type", "image/jpeg");
+            xml_writer->openTag("enclosure");
+            xml_writer->closeTag("enclosure");
+        }
+
         xml_writer->closeTag("item", /* suppress_indent */ false);
     }
 
@@ -257,14 +304,15 @@ size_t SelectItems(const std::string &subsystem_type, DbConnection * const db_co
     const std::string CUTOFF_DATETIME(SqlUtil::TimeTToDatetime(std::time(nullptr) - HARVEST_TIME_WINDOW * 86400));
     for (const auto &[feed_id, feed_name_and_url] : feed_ids_to_names_and_urls_map) {
         db_connection->queryOrDie(
-            "SELECT item_title,item_description,item_url,item_id,pub_date FROM tuefind_rss_items "
+            "SELECT item_title,item_description,item_url,item_id,pub_date,og_image,og_description FROM tuefind_rss_items "
             "WHERE pub_date >= '"
             + CUTOFF_DATETIME + "' AND rss_feeds_id = " + feed_id + " ORDER BY pub_date DESC");
         DbResultSet result_set(db_connection->getLastResultSet());
         while (const DbRow row = result_set.getNextRow())
             harvested_items->emplace_back(SyndicationFormat::Item(row["item_title"], row["item_description"], row["item_url"],
                                                                   row["item_id"], SqlUtil::DatetimeToTimeT(row["pub_date"])),
-                                          feed_name_and_url.name_, feed_name_and_url.url_);
+                                          OpenGraphInfo(row["og_description"], row["og_image"]), feed_name_and_url.name_,
+                                          feed_name_and_url.url_);
     }
 
     return harvested_items->size();
@@ -292,6 +340,59 @@ int ProcessFeeds(DbConnection * const db_connection, Downloader * const download
     }
 
     return number_feeds_with_error;
+}
+
+int ProcessArticles(DbConnection * const db_connection, Downloader * const downloader) {
+    unsigned number_articles_with_error = 0;
+
+    LOG_INFO("Get list of articles to download directly for further analysis...");
+    db_connection->queryOrDie(
+        "SELECT * FROM tuefind_rss_items LEFT JOIN tuefind_rss_feeds ON tuefind_rss_items.rss_feeds_id = tuefind_rss_feeds.id "
+        // Only if feed as whole is active and also the per-article lookup is active
+        "WHERE tuefind_rss_feeds.active = '1' AND tuefind_rss_feeds.active_article_lookup = '1' "
+        // Only if lookup has not been processed yet
+        "AND tuefind_rss_items.article_lookup_time IS NULL "
+        // Only go back 30 days, the very old ones in our DB are maybe no longer available
+        "AND tuefind_rss_items.pub_date >= NOW() - INTERVAL 30 DAY "
+        // Process the newest ones first, because theyre top of the list in our interface
+        "ORDER BY tuefind_rss_items.pub_date DESC");
+
+    // UPDATE queries will be executed at the end so the result set from the SELECT will persist during iteration
+    std::vector<std::string> queriesToExecute;
+
+    auto result_set(db_connection->getLastResultSet());
+    while (const auto row = result_set.getNextRow()) {
+        LOG_INFO("Processing article lookup for " + row["item_url"] + ".");
+        if (not downloader->newUrl(row["item_url"])) {
+            LOG_WARNING("Failed to download the article \"" + row["item_url"] + "\": " + downloader->getLastErrorMessage());
+            ++number_articles_with_error;
+            continue;
+        }
+
+        // Parse HTML Meta Attributes
+        // Example: http://gemmsproject.blogspot.com/2020/08/evil-angels-among-us-sermons-and-salem.html
+        LOG_DEBUG("Parsing OpenGraph Metadata for " + row["item_url"]);
+        HtmlOpenGraphParser parser(downloader->getMessageBody(), "UTF-8");
+        parser.parse();
+        const auto metadata(parser.getOpenGraphMetadata());
+        std::string query("UPDATE tuefind_rss_items SET ");
+        if (metadata.contains("og:image")) {
+            query += "og_image='" + db_connection->escapeString(metadata.at("og:image")) + "', ";
+        }
+        if (metadata.contains("og:description")) {
+            query += "og_description='" + db_connection->escapeString(metadata.at("og:description")) + "', ";
+        }
+        query += " article_lookup_time = NOW() WHERE id=" + row["id"] + ";";
+
+        queriesToExecute.emplace_back(query);
+    }
+
+    // Execute UPDATE statements
+    for (const auto &query : queriesToExecute) {
+        db_connection->queryOrDie(query);
+    }
+
+    return number_articles_with_error;
 }
 
 
@@ -383,12 +484,13 @@ int Main(int argc, char *argv[]) {
 
     auto db_connection(DbConnection::VuFindMySQLFactory());
     int number_feeds_with_error = 0;
+    int number_articles_with_error = 0;
 
     try {
         if (download_feeds) {
             number_feeds_with_error = ProcessFeeds(&db_connection, &downloader);
+            number_articles_with_error = ProcessArticles(&db_connection, &downloader);
         }
-
 
         if (!subsystem_type_and_output_path_vector.empty()) {
             for (const auto &pair : subsystem_type_and_output_path_vector) {
@@ -397,9 +499,10 @@ int Main(int argc, char *argv[]) {
             }
         }
 
-        if (number_feeds_with_error > 0) {
+        if (number_feeds_with_error > 0 or number_articles_with_error > 0) {
             const auto subject(program_basename + " on " + DnsUtil::GetHostname());
-            const auto message_body("Number of feeds that could not be downloaded: " + std::to_string(number_feeds_with_error));
+            std::string message_body("Number of feeds that could not be downloaded: " + std::to_string(number_feeds_with_error) + "\n");
+            message_body += "Number of articles that could not be downloaded: " + std::to_string(number_articles_with_error);
             if (EmailSender::SimplerSendEmail("no_reply@ub.uni-tuebingen.de", { email_address }, subject, message_body,
                                               EmailSender::VERY_HIGH)
                 < 299)
