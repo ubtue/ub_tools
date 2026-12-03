@@ -108,7 +108,7 @@ void QueryRemoteUrl(const std::string &url, const unsigned time_limit, const boo
 
 
 void Tasklet::run(const Params &parameters, Result * const result) {
-    if (parameters.operation_ == Operation::USE_TRANSLATION_SERVER)
+    if (parameters.operation_ == Operation::USE_TRANSLATION_SERVER_WEB)
         LOG_INFO("Harvesting URL " + parameters.download_item_.toString());
     else
         LOG_INFO("Downloading URL " + parameters.download_item_.toString());
@@ -123,7 +123,7 @@ void Tasklet::run(const Params &parameters, Result * const result) {
         return;
     }
 
-    if (parameters.operation_ == Operation::USE_TRANSLATION_SERVER) {
+    if (parameters.operation_ == Operation::USE_TRANSLATION_SERVER_WEB) {
         PostToTranslationServer(parameters.translation_server_url_, "web", parameters.time_limit_, parameters.user_agent_,
                                 parameters.download_item_.url_, /* request_is_json = */ false, &result->response_body_,
                                 &result->response_code_, &result->error_message_);
@@ -183,7 +183,7 @@ void Tasklet::run(const Params &parameters, Result * const result) {
     if (result->downloadSuccessful()) {
         download_manager_->addToDownloadCache(parameters.download_item_, parameters.download_item_.url_.toString(), result->response_body_,
                                               parameters.operation_);
-        if (parameters.operation_ == Operation::USE_TRANSLATION_SERVER)
+        if (parameters.operation_ == Operation::USE_TRANSLATION_SERVER_WEB)
             LOG_INFO("Harvest successful");
         else
             LOG_INFO("Download successful");
@@ -193,10 +193,11 @@ void Tasklet::run(const Params &parameters, Result * const result) {
 
 Tasklet::Tasklet(ThreadUtil::ThreadSafeCounter<unsigned> * const instance_counter, DownloadManager * const download_manager,
                  std::unique_ptr<Params> parameters)
-    : Util::Tasklet<Params, Result>(
-        instance_counter, parameters->download_item_, "DirectDownload: " + parameters->download_item_.url_.toString(),
-        std::bind(&Tasklet::run, this, std::placeholders::_1, std::placeholders::_2),
-        std::unique_ptr<Result>(new Result(parameters->download_item_, parameters->operation_)), std::move(parameters), ResultPolicy::COPY),
+    : Util::Tasklet<Params, Result>(instance_counter, parameters->download_item_,
+                                    "DirectDownload: " + parameters->download_item_.url_.toString(),
+                                    std::bind(&Tasklet::run, this, std::placeholders::_1, std::placeholders::_2),
+                                    std::unique_ptr<Result>(new Result(parameters->download_item_, parameters->operation_)),
+                                    std::move(parameters), ResultPolicy::COPY),
       download_manager_(download_manager) {
 }
 
@@ -233,8 +234,8 @@ void Tasklet::run(const Params &parameters, Result * const result) {
                 }
                 const auto new_item(
                     parameters.harvestable_manager_->newHarvestableItem(outgoing_url.first, parameters.download_item_.journal_));
-                result->downloaded_items_.emplace_back(
-                    download_manager_->directDownload(new_item, parameters.user_agent_, DirectDownload::Operation::USE_TRANSLATION_SERVER));
+                result->downloaded_items_.emplace_back(download_manager_->directDownload(
+                    new_item, parameters.user_agent_, DirectDownload::Operation::USE_TRANSLATION_SERVER_WEB));
                 queued_urls.emplace(outgoing_url.first);
                 ++result->num_queued_for_harvest_;
             }
@@ -418,7 +419,7 @@ void Tasklet::run(const Params &parameters, Result * const result) {
         const auto new_download_item(
             parameters.harvestable_manager_->newHarvestableItem(item.getLink(), parameters.download_item_.journal_));
         result->downloaded_items_.emplace_back(download_manager_->directDownload(new_download_item, parameters.user_agent_,
-                                                                                 DirectDownload::Operation::USE_TRANSLATION_SERVER));
+                                                                                 DirectDownload::Operation::USE_TRANSLATION_SERVER_WEB));
         ++num_items_queued;
     }
 
@@ -560,10 +561,10 @@ void Tasklet::run(const DirectDownload::Params &parameters, DirectDownload::Resu
 Tasklet::Tasklet(ThreadUtil::ThreadSafeCounter<unsigned> * const instance_counter, DownloadManager * const download_manager,
                  const Util::UploadTracker &upload_tracker, std::unique_ptr<DirectDownload::Params> parameters, const bool force_downloads)
     : Util::Tasklet<DirectDownload::Params, DirectDownload::Result>(
-        instance_counter, parameters->download_item_, "ApiQuery: " + parameters->download_item_.url_.toString(),
-        std::bind(&Tasklet::run, this, std::placeholders::_1, std::placeholders::_2),
-        std::unique_ptr<DirectDownload::Result>(new DirectDownload::Result(parameters->download_item_, parameters->operation_)),
-        std::move(parameters), ResultPolicy::COPY),
+          instance_counter, parameters->download_item_, "ApiQuery: " + parameters->download_item_.url_.toString(),
+          std::bind(&Tasklet::run, this, std::placeholders::_1, std::placeholders::_2),
+          std::unique_ptr<DirectDownload::Result>(new DirectDownload::Result(parameters->download_item_, parameters->operation_)),
+          std::move(parameters), ResultPolicy::COPY),
       download_manager_(download_manager), upload_tracker_(upload_tracker), force_downloads_(force_downloads) {
 }
 
@@ -639,7 +640,7 @@ void Tasklet::run(const Params &parameters, Result * const result) {
                     const auto new_item(
                         crawl_parameters.harvestable_manager_->newHarvestableItem(outgoing_url.first, parameters.download_item_.journal_));
                     result->downloaded_items_.emplace_back(download_manager_->directDownload(
-                        new_item, parameters.user_agent_, DirectDownload::Operation::USE_TRANSLATION_SERVER));
+                        new_item, parameters.user_agent_, DirectDownload::Operation::USE_TRANSLATION_SERVER_WEB));
                     queued_urls.emplace(outgoing_url.first);
                     ++result->num_email_queued_for_harvest_;
                 }
@@ -672,6 +673,95 @@ Tasklet::Tasklet(ThreadUtil::ThreadSafeCounter<unsigned> * const instance_counte
 }
 
 } // end namespace EmailCrawl
+
+namespace RSSDirect {
+
+void Tasklet::run(const Params &parameters, DirectDownload::Result * const result) {
+    LOG_INFO("Harvesting RSSDirect feed " + parameters.download_item_.toString());
+
+    std::unique_ptr<SyndicationFormat> syndication_format;
+    std::string feed_contents, syndication_format_parse_err_msg;
+    SyndicationFormat::AugmentParams syndication_format_augment_parameters;
+    syndication_format_augment_parameters.strptime_format_ = parameters.download_item_.journal_.strptime_format_string_;
+
+    if (not parameters.feed_contents_.empty())
+        feed_contents = parameters.feed_contents_;
+    else {
+        Downloader::Params downloader_params;
+        downloader_params.user_agent_ = parameters.user_agent_;
+
+        Downloader downloader(parameters.download_item_.url_.toString(), downloader_params);
+        if (downloader.anErrorOccurred()) {
+            LOG_WARNING("could not download RSSDirect feed '" + parameters.download_item_.url_.toString() + "'!");
+            return;
+        }
+
+        feed_contents = downloader.getMessageBody();
+    }
+
+    DirectDownload::PostToTranslationServer(parameters.translation_server_url_, "import", parameters.time_limit_, parameters.user_agent_,
+                                            feed_contents, /* request_is_json = */ false, &result->response_body_, &result->response_code_,
+                                            &result->error_message_);
+
+
+    if (result->downloadSuccessful()) {
+        std::shared_ptr<JSON::JSONNode> tree_root;
+        JSON::Parser json_parser(result->response_body_);
+
+        if (json_parser.parse(&tree_root)) {
+            unsigned num_individual_items(0);
+            const auto array_node(JSON::JSONNode::CastToArrayNodeOrDie("tree_root", tree_root));
+
+            for (const auto &entry : *array_node) {
+                const auto json_object(JSON::JSONNode::CastToObjectNodeOrDie("entry", entry));
+                const auto url(json_object->getOptionalStringValue("url"));
+
+
+                // this appears to happen randomly when the translation server is processing multiple requests
+                if (array_node->size() == 1 and url == parameters.download_item_.url_.toString()) {
+                    result->error_message_ = "translation server returned an invalid multiple-match response!";
+                    result->response_code_ = 500;
+                    break;
+                }
+
+                if (not force_downloads_
+                    and upload_tracker_.urlAlreadyInDatabase(url,
+                                                             /*delivery_states_to_ignore=*/Util::UploadTracker::DELIVERY_STATES_TO_RETRY))
+                {
+                    LOG_INFO("Skipping already delivered URL: " + url);
+                    ++result->items_skipped_since_already_delivered_;
+                    continue;
+                }
+
+                // the response must always be an array of objects
+                std::string json_string("[" + json_object->toString() + "]");
+
+                LOG_DEBUG("caching download for URL " + url + " @ item " + parameters.download_item_.toString());
+                LOG_DEBUG("\tresponse: " + json_string + "\n");
+
+                download_manager_->addToDownloadCache(parameters.download_item_, url, json_string, parameters.operation_);
+                ++num_individual_items;
+            }
+
+            if (num_individual_items > 0)
+                LOG_DEBUG("cached " + std::to_string(num_individual_items) + " items from a multi-result response");
+        }
+    }
+}
+
+
+Tasklet::Tasklet(ThreadUtil::ThreadSafeCounter<unsigned> * const instance_counter, DownloadManager * const download_manager,
+                 std::unique_ptr<Params> parameters, const Util::UploadTracker &upload_tracker, const bool force_downloads)
+    : Util::Tasklet<Params, DirectDownload::Result>(
+          instance_counter, parameters->download_item_, "RSSDirect: " + parameters->download_item_.url_.toString(),
+          std::bind(&Tasklet::run, this, std::placeholders::_1, std::placeholders::_2),
+          std::unique_ptr<DirectDownload::Result>(new DirectDownload::Result(parameters->download_item_, parameters->operation_)),
+          std::move(parameters), ResultPolicy::COPY),
+      download_manager_(download_manager), upload_tracker_(upload_tracker), force_downloads_(force_downloads) {
+}
+
+
+} // end namespace RSSDirect
 
 
 void DownloadManager::addToDownloadCache(const Util::HarvestableItem &source, const std::string &url, const std::string &response_body,
@@ -864,6 +954,18 @@ void DownloadManager::processQueueBuffers() {
             emailcrawl_queue_buffer_.pop_front();
         }
     }
+
+    {
+        std::lock_guard<std::recursive_mutex> rssdirect_queue_buffer_lock(rssdirect_queue_buffer_mutex_);
+        while (not rssdirect_queue_buffer_.empty()) {
+            std::shared_ptr<RSSDirect::Tasklet> tasklet(rssdirect_queue_buffer_.front());
+            auto domain_data(lookupDomainData(tasklet->getParameter().download_item_.url_, /* add_if_absent = */ true));
+            domain_data->queued_rssdirect_.emplace_back(tasklet);
+            ++tasklet_counters_.rssdirect_queue_counter_;
+
+            rssdirect_queue_buffer_.pop_front();
+        }
+    }
 }
 
 
@@ -946,12 +1048,26 @@ void DownloadManager::processDomainQueues(DomainData * const domain_data) {
     }
 
     while (not domain_data->queued_emailcrawls_.empty()
-           and tasklet_counters_.emailcrawl_tasklet_execution_counter_ < MAX_EMAILCRAWL_TASKLETS) {
+           and tasklet_counters_.emailcrawl_tasklet_execution_counter_ < MAX_EMAILCRAWL_TASKLETS)
+    {
         std::shared_ptr<EmailCrawl::Tasklet> emailcrawl_tasklet(domain_data->queued_emailcrawls_.front());
         domain_data->active_emailcrawls_.emplace_back(emailcrawl_tasklet);
         domain_data->queued_emailcrawls_.pop_front();
         emailcrawl_tasklet->start();
         --tasklet_counters_.emailcrawl_queue_counter_;
+
+        if (adhere_to_download_limit) {
+            domain_data->delay_params_.time_limit_.restart();
+            return;
+        }
+    }
+
+    while (not domain_data->queued_rssdirect_.empty() and tasklet_counters_.rssdirect_tasklet_execution_counter_ < MAX_RSSDIRECT_TASKLETS) {
+        std::shared_ptr<RSSDirect::Tasklet> rssdirect_tasklet(domain_data->queued_rssdirect_.front());
+        domain_data->active_rssdirect_.emplace_back(rssdirect_tasklet);
+        domain_data->queued_rssdirect_.pop_front();
+        rssdirect_tasklet->start();
+        --tasklet_counters_.rssdirect_queue_counter_;
 
         if (adhere_to_download_limit) {
             domain_data->delay_params_.time_limit_.restart();
@@ -1026,7 +1142,8 @@ std::unique_ptr<Util::Future<DirectDownload::Params, DirectDownload::Result>> Do
         const auto &params(tasklet->getParameter());
 
         if (params.operation_ == operation and params.download_item_.url_ == source.url_
-            and &params.download_item_.journal_ == &source.journal_) {
+            and &params.download_item_.journal_ == &source.journal_)
+        {
             // this will essentially generate a duplicate of the harvestable (ID included)
             std::unique_ptr<Util::Future<DirectDownload::Params, DirectDownload::Result>> new_future(
                 new Util::Future<DirectDownload::Params, DirectDownload::Result>(tasklet));
@@ -1061,7 +1178,7 @@ DownloadManager::~DownloadManager() {
 std::unique_ptr<Util::Future<DirectDownload::Params, DirectDownload::Result>> DownloadManager::directDownload(
     const Util::HarvestableItem &source, const std::string &user_agent, const DirectDownload::Operation operation, const unsigned timeout) {
     // check if we have already delivered this URL
-    if (not global_params_.force_downloads_ and operation == DirectDownload::Operation::USE_TRANSLATION_SERVER
+    if (not global_params_.force_downloads_ and operation == DirectDownload::Operation::USE_TRANSLATION_SERVER_WEB
         and upload_tracker_.urlAlreadyInDatabase(source.url_.toString(),
                                                  /*delivery_states_to_ignore=*/Util::UploadTracker::DELIVERY_STATES_TO_RETRY))
     {
@@ -1149,7 +1266,7 @@ std::unique_ptr<Util::Future<DirectDownload::Params, DirectDownload::Result>> Do
     const Util::HarvestableItem &source) {
     std::unique_ptr<DirectDownload::Params> parameters(
         new DirectDownload::Params(source, global_params_.translation_server_url_.toString(), "" /*user_agent*/, true /*ignore robots.txt*/,
-                                   0 /*time limit*/, DirectDownload::Operation::USE_TRANSLATION_SERVER));
+                                   0 /*time limit*/, DirectDownload::Operation::USE_TRANSLATION_SERVER_API));
     std::shared_ptr<ApiQuery::Tasklet> new_tasklet(new ApiQuery::Tasklet(&tasklet_counters_.apiquery_tasklet_execution_counter_, this,
                                                                          upload_tracker_, std::move(parameters),
                                                                          global_params_.force_downloads_));
@@ -1186,6 +1303,28 @@ std::unique_ptr<Util::Future<EmailCrawl::Params, EmailCrawl::Result>> DownloadMa
     return download_result;
 }
 
+
+std::unique_ptr<Util::Future<RSSDirect::Params, DirectDownload::Result>> DownloadManager::rssDirect(const Util::HarvestableItem &source,
+                                                                                                    const std::string &user_agent,
+                                                                                                    const std::string &feed_contents)
+
+{
+    std::unique_ptr<RSSDirect::Params> parameters(new RSSDirect::Params(
+        source, user_agent, feed_contents, global_params_.harvestable_manager_, global_params_.translation_server_url_,
+        global_params_.ignore_robots_txt_, 1000, DirectDownload::Operation::USE_TRANSLATION_SERVER_IMPORT));
+    std::shared_ptr<RSSDirect::Tasklet> new_tasklet(new RSSDirect::Tasklet(&tasklet_counters_.rssdirect_tasklet_execution_counter_, this,
+                                                                           std::move(parameters), upload_tracker_,
+                                                                           global_params_.force_downloads_));
+
+    {
+        std::lock_guard<std::recursive_mutex> queue_buffer_lock(rssdirect_queue_buffer_mutex_);
+        rssdirect_queue_buffer_.emplace_back(new_tasklet);
+    }
+
+    std::unique_ptr<Util::Future<RSSDirect::Params, DirectDownload::Result>> download_result(
+        new Util::Future<RSSDirect::Params, DirectDownload::Result>(new_tasklet));
+    return download_result;
+}
 
 std::unique_ptr<DirectDownload::Result> DownloadManager::fetchFromDownloadCache(const Util::HarvestableItem &source,
                                                                                 const DirectDownload::Operation operation) const {

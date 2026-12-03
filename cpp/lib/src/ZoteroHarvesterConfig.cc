@@ -34,16 +34,14 @@ namespace ZoteroHarvester {
 namespace Config {
 
 
-const std::map<int, std::string> HARVESTER_OPERATION_TO_STRING_MAP{ { HarvesterOperation::RSS, "RSS" },
-                                                                    { HarvesterOperation::CRAWL, "CRAWL" },
-                                                                    { HarvesterOperation::DIRECT, "DIRECT" },
-                                                                    { HarvesterOperation::APIQUERY, "APIQUERY" },
-                                                                    { HarvesterOperation::EMAIL, "EMAIL" } };
-const std::map<std::string, int> STRING_TO_HARVEST_OPERATION_MAP{ { "RSS", HarvesterOperation::RSS },
-                                                                  { "DIRECT", HarvesterOperation::DIRECT },
-                                                                  { "CRAWL", HarvesterOperation::CRAWL },
-                                                                  { "APIQUERY", HarvesterOperation::APIQUERY },
-                                                                  { "EMAIL", HarvesterOperation::EMAIL } };
+const std::map<int, std::string> HARVESTER_OPERATION_TO_STRING_MAP{
+    { HarvesterOperation::RSS, "RSS" },           { HarvesterOperation::CRAWL, "CRAWL" }, { HarvesterOperation::DIRECT, "DIRECT" },
+    { HarvesterOperation::APIQUERY, "APIQUERY" }, { HarvesterOperation::EMAIL, "EMAIL" }, { HarvesterOperation::RSSDIRECT, "RSSDIRECT" }
+};
+const std::map<std::string, int> STRING_TO_HARVEST_OPERATION_MAP{
+    { "RSS", HarvesterOperation::RSS },           { "DIRECT", HarvesterOperation::DIRECT }, { "CRAWL", HarvesterOperation::CRAWL },
+    { "APIQUERY", HarvesterOperation::APIQUERY }, { "EMAIL", HarvesterOperation::EMAIL },   { "RSSDIRECT", HarvesterOperation::RSSDIRECT }
+};
 
 
 const std::map<std::string, int> STRING_TO_UPLOAD_OPERATION_MAP{ { "NONE", UploadOperation::NONE },
@@ -95,6 +93,7 @@ static const auto PREFIX_EXCLUDE_MARC_FIELD("exclude_if_marc_field_");
 static const auto PREFIX_REWRITE_MARC_FIELD("rewrite_marc_field_");
 static const auto PREFIX_ADD_MARC_FIELD_IF("add_marc_field_if_");
 static const auto PREFIX_REWRITE_MARC_FIELD_IF("rewrite_marc_field_if_");
+static const auto PREFIX_CHANGE_MARC_SUBFIELD_CODE("change_marc_subfield_code_");
 
 
 bool DownloadDelayParams::IsValidIniEntry(const IniFile::Entry &entry) {
@@ -148,12 +147,12 @@ ZoteroMetadataParams::ZoteroMetadataParams(const IniFile::Section &config_sectio
 
 
 bool MarcMetadataParams::IsValidIniEntry(const IniFile::Entry &entry) {
-    return (StringUtil::StartsWith(entry.name_, PREFIX_ADD_MARC_FIELD_IF)
-            or StringUtil::StartsWith(entry.name_, PREFIX_REWRITE_MARC_FIELD_IF)
-            or StringUtil::StartsWith(entry.name_, PREFIX_ADD_MARC_FIELD) or StringUtil::StartsWith(entry.name_, PREFIX_REMOVE_MARC_FIELD)
-            or StringUtil::StartsWith(entry.name_, PREFIX_REMOVE_MARC_SUBFIELD)
-            or StringUtil::StartsWith(entry.name_, PREFIX_EXCLUDE_MARC_FIELD)
-            or StringUtil::StartsWith(entry.name_, PREFIX_REWRITE_MARC_FIELD));
+    return (
+        StringUtil::StartsWith(entry.name_, PREFIX_ADD_MARC_FIELD_IF) or StringUtil::StartsWith(entry.name_, PREFIX_REWRITE_MARC_FIELD_IF)
+        or StringUtil::StartsWith(entry.name_, PREFIX_ADD_MARC_FIELD) or StringUtil::StartsWith(entry.name_, PREFIX_REMOVE_MARC_FIELD)
+        or StringUtil::StartsWith(entry.name_, PREFIX_REMOVE_MARC_SUBFIELD)
+        or StringUtil::StartsWith(entry.name_, PREFIX_EXCLUDE_MARC_FIELD) or StringUtil::StartsWith(entry.name_, PREFIX_REWRITE_MARC_FIELD)
+        or StringUtil::StartsWith(entry.name_, PREFIX_CHANGE_MARC_SUBFIELD_CODE));
 }
 
 
