@@ -844,6 +844,8 @@ void AugmentMetadataRecord(MetadataRecord * const metadata_record, const Convers
     // override ISSN (online > print > zotero) and select superior PPN (online > print)
     const auto &issn(journal_params.issn_);
     const auto &ppn(journal_params.ppn_);
+    const auto &item_type(metadata_record->item_type_);
+    const bool is_non_journal_item(item_type == "blogPost" or item_type == "podcast" or item_type == "videoRecording");
     if (not issn.online_.empty()) {
         if (ppn.online_.empty())
             throw std::runtime_error("cannot use online ISSN \"" + issn.online_ + "\" because no online PPN is given!");
@@ -860,6 +862,11 @@ void AugmentMetadataRecord(MetadataRecord * const metadata_record, const Convers
         metadata_record->superior_type_ = MetadataRecord::SuperiorType::PRINT;
 
         LOG_DEBUG("use print ISSN \"" + issn.print_ + "\" with print PPN \"" + ppn.print_ + "\"");
+    } else if (is_non_journal_item and not ppn.online_.empty()) {
+        metadata_record->superior_ppn_ = ppn.online_;
+        metadata_record->superior_type_ = MetadataRecord::SuperiorType::ONLINE;
+
+        LOG_DEBUG("use online PPN \"" + ppn.online_ + "\"");
     } else {
         throw std::runtime_error("ISSN and PPN could not be chosen! ISSN online: \"" + issn.online_ + "\"" + ", ISSN print: \""
                                  + issn.print_ + "\", ISSN zotero: \"" + metadata_record->issn_ + "\"" + ", PPN online: \"" + ppn.online_
