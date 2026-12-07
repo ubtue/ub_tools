@@ -844,39 +844,28 @@ void AugmentMetadataRecord(MetadataRecord * const metadata_record, const Convers
     // override ISSN (online > print > zotero) and select superior PPN (online > print)
     const auto &issn(journal_params.issn_);
     const auto &ppn(journal_params.ppn_);
-    const bool requires_issn = metadata_record->item_type_ == "journalArticle";
 
     if (not ppn.online_.empty()) {
         metadata_record->superior_ppn_ = ppn.online_;
         metadata_record->superior_type_ = MetadataRecord::SuperiorType::ONLINE;
-
-        if (not issn.online_.empty()) {
-            metadata_record->issn_ = issn.online_;
-        }
+        metadata_record->issn_ = issn.online_;
     }
 
-    if (requires_issn and (ppn.online_.empty() or issn.online_.empty())) {
-        if (not ppn.print_.empty() and not issn.print_.empty()) {
-            metadata_record->superior_ppn_ = ppn.print_;
-            metadata_record->superior_type_ = MetadataRecord::SuperiorType::PRINT;
-            metadata_record->issn_ = issn.print_;
+    if (metadata_record->item_type_ == "journalArticle" and metadata_record->issn_.empty()) {
+        metadata_record->superior_ppn_ = ppn.print_;
+        metadata_record->superior_type_ = MetadataRecord::SuperiorType::PRINT;
+        metadata_record->issn_ = issn.print_;
+    }
 
-            LOG_DEBUG("use print ISSN \"" + issn.print_ + "\" with print PPN \"" + ppn.print_ + "\"");
-        } else {
+    if (metadata_record->superior_type_ != MetadataRecord::SuperiorType::NONE) {
+        if (metadata_record->superior_ppn_.empty())
+            throw std::runtime_error("PPN could not be chosen! PPN online: \"" + ppn.online_
+                                    + "\", PPN print: \"" + ppn.print_ + "\"");
+
+        if (metadata_record->item_type_ == "journalArticle" and metadata_record->issn_.empty())
             throw std::runtime_error("ISSN and PPN could not be chosen! ISSN online: \"" + issn.online_ + "\"" + ", ISSN print: \""
                                     + issn.print_ + "\", ISSN zotero: \"" + metadata_record->issn_ + "\"" + ", PPN online: \"" + ppn.online_
                                     + "\", PPN print: \"" + ppn.print_ + "\"");
-        }
-    } else if (not ppn.online_.empty()) {
-        if (not issn.online_.empty()) {
-            LOG_DEBUG("use online ISSN \"" + issn.online_ + "\" with online PPN \"" + ppn.online_ + "\"");
-        } else {
-            LOG_DEBUG("use online PPN \"" + ppn.online_ + "\"");
-        }
-    } else {
-        throw std::runtime_error("ISSN and PPN could not be chosen! ISSN online: \"" + issn.online_ + "\"" + ", ISSN print: \""
-                                + issn.print_ + "\", ISSN zotero: \"" + metadata_record->issn_ + "\"" + ", PPN online: \"" + ppn.online_
-                                + "\", PPN print: \"" + ppn.print_ + "\"");
     }
 
     // autodetect or map language
@@ -1258,7 +1247,7 @@ void AddAccessDateNote(const std::string &item_type, MARC::Record * const marc_r
 }
 
 
-void AddYearMonthDateDayTo773(const std::string &date, const std::string &item_type, MARC::Record * const marc_record) {
+void AddYearMonthDayDateTo773(const std::string &date, const std::string &item_type, MARC::Record * const marc_record) {
     if (not date.empty() and (item_type == "podcast" or item_type == "blogPost" or item_type == "videoRecording")) {
         MARC::Subfields _773_18_subfields;
         unsigned date_year, month, day, hour, minute, second;
@@ -1276,8 +1265,7 @@ void AddYearMonthDateDayTo773(const std::string &date, const std::string &item_t
 }
 
 
-void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record, const ConversionParams &parameters,
-                                          MARC::Record * const marc_record, std::string * const marc_record_hash) {
+std::pair<MARC::Record::TypeOfRecord, MARC::Record::BibliographicLevel> GetMarcRecordProperties(const std::string &item_type) {
     using RecordProperties = std::pair<MARC::Record::TypeOfRecord, MARC::Record::BibliographicLevel>;
     static const std::map<std::string, RecordProperties> ITEM_TYPE_TO_RECORD_PROPERTIES{
         { "podcast", { MARC::Record::TypeOfRecord::NONMUSICAL_SOUND_RECORDING, MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART } },
@@ -1285,13 +1273,17 @@ void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record,
         { "videoRecording", { MARC::Record::TypeOfRecord::PROJECTED_MEDIUM, MARC::Record::BibliographicLevel::MONOGRAPH_OR_ITEM } },
     };
 
-    const auto item_type_properties(ITEM_TYPE_TO_RECORD_PROPERTIES.find(metadata_record.item_type_));
-    if (item_type_properties == ITEM_TYPE_TO_RECORD_PROPERTIES.end()) {
-        *marc_record = MARC::Record(MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL,
-                                    MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART);
-    } else {
-        *marc_record = MARC::Record(item_type_properties->second.first, item_type_properties->second.second);
-    }
+    const auto item_type_properties(ITEM_TYPE_TO_RECORD_PROPERTIES.find(item_type));
+    if (item_type_properties == ITEM_TYPE_TO_RECORD_PROPERTIES.end())
+        return { MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL, MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART };
+    return item_type_properties->second;
+}
+
+
+void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record, const ConversionParams &parameters,
+                                          MARC::Record * const marc_record, std::string * const marc_record_hash) {
+    const auto [type, level](GetMarcRecordProperties(metadata_record.item_type_));
+    *marc_record = MARC::Record(type, level);
 
     // Control fields (001 depends on the hash of the record, so it's generated towards the end)
     marc_record->insertField("003", parameters.group_params_.isil_);
@@ -1467,7 +1459,7 @@ void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record,
     else
         marc_record->insertField("773", _773_subfields);
 
-    AddYearMonthDateDayTo773(date, item_type, marc_record);
+    AddYearMonthDayDateTo773(date, item_type, marc_record);
 
     // Differentiating information about source (see BSZ Konkordanz MARC 936)
     MARC::Subfields _936_subfields;
