@@ -186,7 +186,7 @@ private:
 };
 
 
-enum HarvesterOperation : unsigned { RSS, CRAWL, DIRECT, APIQUERY, EMAIL };
+enum HarvesterOperation : unsigned { RSS, CRAWL, DIRECT, APIQUERY, EMAIL, RSSDIRECT };
 
 
 extern const std::map<int, std::string> HARVESTER_OPERATION_TO_STRING_MAP;

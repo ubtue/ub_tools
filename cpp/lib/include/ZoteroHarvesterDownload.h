@@ -53,6 +53,7 @@ static constexpr unsigned MAX_CRAWLING_TASKLETS = 5;
 static constexpr unsigned MAX_RSS_TASKLETS = 5;
 static constexpr unsigned MAX_APIQUERY_TASKLETS = 1;
 static constexpr unsigned MAX_EMAILCRAWL_TASKLETS = 5;
+static constexpr unsigned MAX_RSSDIRECT_TASKLETS = 5;
 // Set to 20 empirically. Larger numbers increase the incidence of the
 // translation server bug that returns an empty/broken response.
 static constexpr unsigned MAX_CONCURRENT_TRANSLATION_SERVER_REQUESTS = 15;
@@ -67,7 +68,7 @@ class DownloadManager;
 namespace DirectDownload {
 
 
-enum class Operation { USE_TRANSLATION_SERVER, DIRECT_QUERY };
+enum class Operation { USE_TRANSLATION_SERVER_WEB, USE_TRANSLATION_SERVER_IMPORT, USE_TRANSLATION_SERVER_API, DIRECT_QUERY };
 
 
 struct Params {
@@ -101,6 +102,7 @@ struct Result {
     std::string error_message_;
     unsigned flags_;
     unsigned items_skipped_since_already_delivered_; // Trace multiple results from ZTS
+
 public:
     explicit Result(const Util::HarvestableItem &source, const Operation operation)
         : source_(source), operation_(operation), response_code_(0), flags_(0) { }
@@ -370,6 +372,50 @@ public:
 };
 } // end namespace EmailCrawl
 
+namespace RSSDirect {
+
+
+struct Params {
+    Util::HarvestableItem download_item_;
+    std::string user_agent_;
+    std::string feed_contents_;
+    Util::HarvestableItemManager * const harvestable_manager_;
+    Url translation_server_url_;
+    bool ignore_robots_dot_txt_;
+    unsigned time_limit_;
+    DirectDownload::Operation operation_;
+
+
+public:
+    explicit Params(const Util::HarvestableItem &download_item, const std::string user_agent, const std::string &feed_contents,
+                    Util::HarvestableItemManager * const harvestable_manager, const Url &translation_server_url,
+                    const bool ignore_robots_dot_txt, const unsigned time_limit, DirectDownload::Operation operation)
+        : download_item_(download_item), user_agent_(user_agent), feed_contents_(feed_contents), harvestable_manager_(harvestable_manager),
+          translation_server_url_(translation_server_url), ignore_robots_dot_txt_(ignore_robots_dot_txt), time_limit_(time_limit),
+          operation_(operation) { }
+    operator DirectDownload::Params() const {
+        return DirectDownload::Params(download_item_, translation_server_url_, user_agent_, ignore_robots_dot_txt_, time_limit_,
+                                      operation_);
+    }
+};
+
+
+class Tasklet : public Util::Tasklet<Params, DirectDownload::Result> {
+    DownloadManager * const download_manager_;
+    const Util::UploadTracker &upload_tracker_;
+    bool force_downloads_;
+    void run(const Params &parameters, DirectDownload::Result * const result);
+
+
+public:
+    Tasklet(ThreadUtil::ThreadSafeCounter<unsigned> * const instance_counter, DownloadManager * const download_manager,
+            std::unique_ptr<Params> parameters, const Util::UploadTracker &upload_tracker, const bool force_downloads);
+    virtual ~Tasklet() override = default;
+};
+
+
+} // end namespace RSSDirect
+
 
 // Orchestrates all downloads and manages the relevant state. Consumers of this class can
 // queue downloads as if they were synchronous operations and await their results at a later
@@ -431,6 +477,8 @@ private:
         std::deque<std::shared_ptr<ApiQuery::Tasklet>> queued_apiqueries_;
         std::deque<std::shared_ptr<EmailCrawl::Tasklet>> active_emailcrawls_;
         std::deque<std::shared_ptr<EmailCrawl::Tasklet>> queued_emailcrawls_;
+        std::deque<std::shared_ptr<RSSDirect::Tasklet>> active_rssdirect_;
+        std::deque<std::shared_ptr<RSSDirect::Tasklet>> queued_rssdirect_;
 
     public:
         DomainData(const DelayParams &delay_params): delay_params_(delay_params){};
@@ -449,6 +497,8 @@ private:
         ThreadUtil::ThreadSafeCounter<unsigned> apiquery_queue_counter_;
         ThreadUtil::ThreadSafeCounter<unsigned> emailcrawl_tasklet_execution_counter_;
         ThreadUtil::ThreadSafeCounter<unsigned> emailcrawl_queue_counter_;
+        ThreadUtil::ThreadSafeCounter<unsigned> rssdirect_tasklet_execution_counter_;
+        ThreadUtil::ThreadSafeCounter<unsigned> rssdirect_queue_counter_;
     };
 
 
@@ -470,6 +520,7 @@ private:
     std::deque<std::shared_ptr<RSS::Tasklet>> rss_queue_buffer_;
     std::deque<std::shared_ptr<ApiQuery::Tasklet>> apiquery_queue_buffer_;
     std::deque<std::shared_ptr<EmailCrawl::Tasklet>> emailcrawl_queue_buffer_;
+    std::deque<std::shared_ptr<RSSDirect::Tasklet>> rssdirect_queue_buffer_;
     mutable std::recursive_mutex cached_download_data_mutex_;
     mutable std::recursive_mutex ongoing_direct_downloads_mutex_;
     mutable std::recursive_mutex direct_download_queue_buffer_mutex_;
@@ -477,6 +528,7 @@ private:
     mutable std::recursive_mutex rss_queue_buffer_mutex_;
     mutable std::recursive_mutex apiquery_queue_buffer_mutex_;
     mutable std::recursive_mutex emailcrawl_queue_buffer_mutex_;
+    mutable std::recursive_mutex rssdirect_queue_buffer_mutex_;
     Util::UploadTracker upload_tracker_;
     TaskletCounters tasklet_counters_;
 
@@ -509,6 +561,11 @@ public:
     std::unique_ptr<Util::Future<EmailCrawl::Params, EmailCrawl::Result>> emailCrawl(const Util::HarvestableItem &source,
                                                                                      const std::vector<std::string> &mbox_files,
                                                                                      const std::string &user_agent);
+
+    std::unique_ptr<Util::Future<RSSDirect::Params, DirectDownload::Result>> rssDirect(const Util::HarvestableItem &source,
+                                                                                       const std::string &user_agent,
+                                                                                       const std::string &feed_contents = "");
+
     void addToDownloadCache(const Util::HarvestableItem &source, const std::string &url, const std::string &response_body,
                             const DirectDownload::Operation operation);
     std::unique_ptr<DirectDownload::Result> fetchFromDownloadCache(const Util::HarvestableItem &source,
