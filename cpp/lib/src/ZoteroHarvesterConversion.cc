@@ -844,33 +844,39 @@ void AugmentMetadataRecord(MetadataRecord * const metadata_record, const Convers
     // override ISSN (online > print > zotero) and select superior PPN (online > print)
     const auto &issn(journal_params.issn_);
     const auto &ppn(journal_params.ppn_);
-    const auto &item_type(metadata_record->item_type_);
-    const bool is_non_journal_item(item_type == "blogPost" or item_type == "podcast" or item_type == "videoRecording");
-    if (not issn.online_.empty()) {
-        if (ppn.online_.empty())
-            throw std::runtime_error("cannot use online ISSN \"" + issn.online_ + "\" because no online PPN is given!");
-        metadata_record->issn_ = issn.online_;
+    const bool requires_issn = metadata_record->item_type_ == "journalArticle";
+
+    if (not ppn.online_.empty()) {
         metadata_record->superior_ppn_ = ppn.online_;
         metadata_record->superior_type_ = MetadataRecord::SuperiorType::ONLINE;
 
-        LOG_DEBUG("use online ISSN \"" + issn.online_ + "\" with online PPN \"" + ppn.online_ + "\"");
-    } else if (not issn.print_.empty()) {
-        if (ppn.print_.empty())
-            throw std::runtime_error("cannot use print ISSN \"" + issn.print_ + "\" because no print PPN is given!");
-        metadata_record->issn_ = issn.print_;
-        metadata_record->superior_ppn_ = ppn.print_;
-        metadata_record->superior_type_ = MetadataRecord::SuperiorType::PRINT;
+        if (not issn.online_.empty()) {
+            metadata_record->issn_ = issn.online_;
+        }
+    }
 
-        LOG_DEBUG("use print ISSN \"" + issn.print_ + "\" with print PPN \"" + ppn.print_ + "\"");
-    } else if (is_non_journal_item and not ppn.online_.empty()) {
-        metadata_record->superior_ppn_ = ppn.online_;
-        metadata_record->superior_type_ = MetadataRecord::SuperiorType::ONLINE;
+    if (requires_issn and (ppn.online_.empty() or issn.online_.empty())) {
+        if (not ppn.print_.empty() and not issn.print_.empty()) {
+            metadata_record->superior_ppn_ = ppn.print_;
+            metadata_record->superior_type_ = MetadataRecord::SuperiorType::PRINT;
+            metadata_record->issn_ = issn.print_;
 
-        LOG_DEBUG("use online PPN \"" + ppn.online_ + "\"");
+            LOG_DEBUG("use print ISSN \"" + issn.print_ + "\" with print PPN \"" + ppn.print_ + "\"");
+        } else {
+            throw std::runtime_error("ISSN and PPN could not be chosen! ISSN online: \"" + issn.online_ + "\"" + ", ISSN print: \""
+                                    + issn.print_ + "\", ISSN zotero: \"" + metadata_record->issn_ + "\"" + ", PPN online: \"" + ppn.online_
+                                    + "\", PPN print: \"" + ppn.print_ + "\"");
+        }
+    } else if (not ppn.online_.empty()) {
+        if (not issn.online_.empty()) {
+            LOG_DEBUG("use online ISSN \"" + issn.online_ + "\" with online PPN \"" + ppn.online_ + "\"");
+        } else {
+            LOG_DEBUG("use online PPN \"" + ppn.online_ + "\"");
+        }
     } else {
         throw std::runtime_error("ISSN and PPN could not be chosen! ISSN online: \"" + issn.online_ + "\"" + ", ISSN print: \""
-                                 + issn.print_ + "\", ISSN zotero: \"" + metadata_record->issn_ + "\"" + ", PPN online: \"" + ppn.online_
-                                 + "\", PPN print: \"" + ppn.print_ + "\"");
+                                + issn.print_ + "\", ISSN zotero: \"" + metadata_record->issn_ + "\"" + ", PPN online: \"" + ppn.online_
+                                + "\", PPN print: \"" + ppn.print_ + "\"");
     }
 
     // autodetect or map language
@@ -1239,34 +1245,53 @@ bool IsAllAuthorsAutomaticallyAssociated(MARC::Record * const marc_record) {
 }
 
 
-MARC::Record CreateMarcRecord(const MetadataRecord &metadata_record) {
-    MARC::Record::TypeOfRecord type;
-    MARC::Record::BibliographicLevel level;
+void AddAccessDateNote(const std::string &item_type, MARC::Record * const marc_record) {
+    if (item_type == "podcast" or item_type == "blogPost" or item_type == "videoRecording") {
+        MARC::Subfields _500_subfields;
+        std::string _500_a_content;
+        unsigned current_year, current_month, current_day;
+        TimeUtil::GetCurrentDate(&current_year, &current_month, &current_day);
+        _500_a_content = "Gesehen am " + std::to_string(current_day) + "." + std::to_string(current_month) + "." + std::to_string(current_year);
+        _500_subfields.appendSubfield('a', _500_a_content);
+        marc_record->insertField("500", _500_subfields);
+    }
+}
 
-    if (metadata_record.item_type_ == "podcast") {
-        type = MARC::Record::TypeOfRecord::NONMUSICAL_SOUND_RECORDING;
-        level = MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART;
-    }
-    else if (metadata_record.item_type_ == "blogPost") {
-        type = MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL;
-        level = MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART;
-    }
-    else if (metadata_record.item_type_ == "videoRecording") {
-        type = MARC::Record::TypeOfRecord::PROJECTED_MEDIUM;
-        level = MARC::Record::BibliographicLevel::MONOGRAPH_OR_ITEM;
-    }
-    else {
-        type = MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL;
-        level = MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART;
-    }
 
-    return MARC::Record(type, level);
+void AddYearMonthDateDayTo773(const std::string &date, const std::string &item_type, MARC::Record * const marc_record) {
+    if (not date.empty() and (item_type == "podcast" or item_type == "blogPost" or item_type == "videoRecording")) {
+        MARC::Subfields _773_18_subfields;
+        unsigned date_year, month, day, hour, minute, second;
+        int hour_offset, minute_offset;
+        bool is_definitely_zulu_time;
+        const unsigned parsed_fields = TimeUtil::StringToBrokenDownTime(date, &date_year, &month, &day, &hour, &minute, &second,
+                                                                        &hour_offset, &minute_offset, &is_definitely_zulu_time);
+        if (parsed_fields > 0 and date_year and month and day) {
+            _773_18_subfields.appendSubfield('g', "year:" + std::to_string(date_year));
+            _773_18_subfields.appendSubfield('g', "month:" + std::to_string(month));
+            _773_18_subfields.appendSubfield('g', "day:" + std::to_string(day));
+            marc_record->insertField("773", _773_18_subfields, '1', '8');
+        }
+    }
 }
 
 
 void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record, const ConversionParams &parameters,
                                           MARC::Record * const marc_record, std::string * const marc_record_hash) {
-    *marc_record = CreateMarcRecord(metadata_record);
+    using RecordProperties = std::pair<MARC::Record::TypeOfRecord, MARC::Record::BibliographicLevel>;
+    static const std::map<std::string, RecordProperties> ITEM_TYPE_TO_RECORD_PROPERTIES{
+        { "podcast", { MARC::Record::TypeOfRecord::NONMUSICAL_SOUND_RECORDING, MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART } },
+        { "blogPost", { MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL, MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART } },
+        { "videoRecording", { MARC::Record::TypeOfRecord::PROJECTED_MEDIUM, MARC::Record::BibliographicLevel::MONOGRAPH_OR_ITEM } },
+    };
+
+    const auto item_type_properties(ITEM_TYPE_TO_RECORD_PROPERTIES.find(metadata_record.item_type_));
+    if (item_type_properties == ITEM_TYPE_TO_RECORD_PROPERTIES.end()) {
+        *marc_record = MARC::Record(MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL,
+                                    MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART);
+    } else {
+        *marc_record = MARC::Record(item_type_properties->second.first, item_type_properties->second.second);
+    }
 
     // Control fields (001 depends on the hash of the record, so it's generated towards the end)
     marc_record->insertField("003", parameters.group_params_.isil_);
@@ -1380,15 +1405,7 @@ void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record,
         }
     }
 
-    if ((item_type == "podcast" or item_type == "blogPost" or item_type == "videoRecording")) {
-        MARC::Subfields _500_subfields;
-        std::string _500_a_content;
-        unsigned current_year, current_month, current_day;
-        TimeUtil::GetCurrentDate(&current_year, &current_month, &current_day);
-        _500_a_content = "Gesehen am " + std::to_string(current_day) + "." + std::to_string(current_month) + "." + std::to_string(current_year);
-        _500_subfields.appendSubfield('a', _500_a_content);
-        marc_record->insertField("500", _500_subfields);
-    }
+    AddAccessDateNote(item_type, marc_record);
 
     // Review-specific modifications
     if (item_type == "review" or item_type == "review_note") {
@@ -1450,20 +1467,7 @@ void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record,
     else
         marc_record->insertField("773", _773_subfields);
 
-    if (not date.empty() and (item_type == "podcast" or item_type == "blogPost" or item_type == "videoRecording")) {
-        MARC::Subfields _773_18_subfields;
-        unsigned date_year, month, day, hour, minute, second;
-        int hour_offset, minute_offset;
-        bool is_definitely_zulu_time;
-        const unsigned parsed_fields = TimeUtil::StringToBrokenDownTime(date, &date_year, &month, &day, &hour, &minute, &second,
-                                                                        &hour_offset, &minute_offset, &is_definitely_zulu_time);
-        if (parsed_fields > 0 and date_year and month and day) {
-            _773_18_subfields.appendSubfield('g', "year:" + std::to_string(date_year));
-            _773_18_subfields.appendSubfield('g', "month:" + std::to_string(month));
-            _773_18_subfields.appendSubfield('g', "day:" + std::to_string(day));
-            marc_record->insertField("773", _773_18_subfields, '1', '8');
-        }
-    }
+    AddYearMonthDateDayTo773(date, item_type, marc_record);
 
     // Differentiating information about source (see BSZ Konkordanz MARC 936)
     MARC::Subfields _936_subfields;
