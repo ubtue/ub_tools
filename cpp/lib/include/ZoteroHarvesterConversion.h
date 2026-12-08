@@ -48,7 +48,7 @@ struct MetadataRecord {
     enum class SSGType { INVALID, FG_0, FG_1, FG_01, FG_21 };
 
 
-    enum class SuperiorType { INVALID, PRINT, ONLINE };
+    enum class SuperiorType { INVALID, PRINT, ONLINE, NONE };
 
 
     struct Creator {
