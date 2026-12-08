@@ -1265,32 +1265,28 @@ void AddYearMonthDayDateTo773(const std::string &date, const std::string &item_t
 }
 
 
-void GetRecordTypeAndLevel(const std::string &item_type, MARC::Record::TypeOfRecord * const type,
-                           MARC::Record::BibliographicLevel * const level) {
-    using RecordTypeAndLevel = std::pair<MARC::Record::TypeOfRecord, MARC::Record::BibliographicLevel>;
+using RecordTypeAndLevel = std::pair<MARC::Record::TypeOfRecord, MARC::Record::BibliographicLevel>;
+
+
+void GetRecordTypeAndLevel(const std::string &item_type, RecordTypeAndLevel * const record_type_and_level) {
     static const std::map<std::string, RecordTypeAndLevel> ITEM_TYPE_TO_RECORD_TYPE_AND_LEVEL{
         { "podcast", { MARC::Record::TypeOfRecord::NONMUSICAL_SOUND_RECORDING, MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART } },
         { "blogPost", { MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL, MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART } },
         { "videoRecording", { MARC::Record::TypeOfRecord::PROJECTED_MEDIUM, MARC::Record::BibliographicLevel::MONOGRAPH_OR_ITEM } },
     };
 
-    *type = MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL;
-    *level = MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART;
-
     const auto it(ITEM_TYPE_TO_RECORD_TYPE_AND_LEVEL.find(item_type));
-    if (it != ITEM_TYPE_TO_RECORD_TYPE_AND_LEVEL.end()) {
-        *type = it->second.first;
-        *level = it->second.second;
-    }
+    if (it != ITEM_TYPE_TO_RECORD_TYPE_AND_LEVEL.end())
+        *record_type_and_level = it->second;
 }
 
 
 void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record, const ConversionParams &parameters,
                                           MARC::Record * const marc_record, std::string * const marc_record_hash) {
-    MARC::Record::TypeOfRecord type;
-    MARC::Record::BibliographicLevel level;
-    GetRecordTypeAndLevel(metadata_record.item_type_, &type, &level);
-    *marc_record = MARC::Record(type, level);
+    RecordTypeAndLevel record_type_and_level{ MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL,
+                                              MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART };
+    GetRecordTypeAndLevel(metadata_record.item_type_, &record_type_and_level);
+    *marc_record = MARC::Record(record_type_and_level.first, record_type_and_level.second);
 
     // Control fields (001 depends on the hash of the record, so it's generated towards the end)
     marc_record->insertField("003", parameters.group_params_.isil_);
