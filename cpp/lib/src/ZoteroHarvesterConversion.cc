@@ -1275,6 +1275,9 @@ void GetRecordTypeAndLevel(const std::string &item_type, RecordTypeAndLevel * co
         { "videoRecording", { MARC::Record::TypeOfRecord::PROJECTED_MEDIUM, MARC::Record::BibliographicLevel::MONOGRAPH_OR_ITEM } },
     };
 
+    *record_type_and_level = { MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL,
+                               MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART };
+
     const auto it(ITEM_TYPE_TO_RECORD_TYPE_AND_LEVEL.find(item_type));
     if (it != ITEM_TYPE_TO_RECORD_TYPE_AND_LEVEL.end())
         *record_type_and_level = it->second;
@@ -1283,8 +1286,7 @@ void GetRecordTypeAndLevel(const std::string &item_type, RecordTypeAndLevel * co
 
 void GenerateMarcRecordFromMetadataRecord(const MetadataRecord &metadata_record, const ConversionParams &parameters,
                                           MARC::Record * const marc_record, std::string * const marc_record_hash) {
-    RecordTypeAndLevel record_type_and_level{ MARC::Record::TypeOfRecord::LANGUAGE_MATERIAL,
-                                              MARC::Record::BibliographicLevel::SERIAL_COMPONENT_PART };
+    RecordTypeAndLevel record_type_and_level;
     GetRecordTypeAndLevel(metadata_record.item_type_, &record_type_and_level);
     *marc_record = MARC::Record(record_type_and_level.first, record_type_and_level.second);
 
