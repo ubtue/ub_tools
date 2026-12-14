@@ -47,7 +47,7 @@ namespace {
 
 [[noreturn]] void Usage() {
     ::Usage(
-        "email_address [--download-feeds [--use-web-proxy]] [subsystem_type xml_output_path]*\n"
+        "email_address [--download-feeds [--use-web-proxy[=http://custom_proxy:port]]] [subsystem_type xml_output_path]*\n"
         "where subsystem_type must be one of {ixtheo,relbib,krimdok}");
 }
 
@@ -430,8 +430,13 @@ int Main(int argc, char *argv[]) {
         download_feeds = true;
         --argc, ++argv;
         if (argc > 1) {
-            if (std::strcmp(argv[1], "--use-web-proxy") == 0) {
-                params.proxy_host_and_port_ = UBTools::GetUBWebProxyURL();
+            if (StringUtil::StartsWith(argv[1], "--use-web-proxy")) {
+                std::string empty_start, proxy_override;
+                if (StringUtil::SplitOnString(argv[1], "--use-web-proxy=", &empty_start, &proxy_override, /* allow_empty_parts */ true))
+                    params.proxy_host_and_port_ = proxy_override;
+                else
+                    params.proxy_host_and_port_ = UBTools::GetUBWebProxyURL();
+
                 params.ignore_ssl_certificates_ = true;
                 --argc, ++argv;
             }
