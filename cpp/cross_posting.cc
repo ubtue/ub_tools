@@ -58,7 +58,7 @@
 // ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
-// file: cross_posting.conf
+// file: crossposting.conf
 // [Mixpost]
 // api_base_url = http://127.0.0.1:8765/api
 // api_token = local-test-token
@@ -76,7 +76,7 @@ namespace {
 
 std::string GetConfigPath() {
     // Default system-wide configuration for ub_tools.
-    return "/usr/local/var/lib/tuelib/cross_posting.conf";
+    return "/usr/local/var/lib/tuelib/crossposting.conf";
 }
 
 struct CommandLineOptions {
@@ -749,7 +749,7 @@ Options:
   --send                  Submit a draft to Mixpost
 
 Default configuration:
-  /usr/local/var/lib/tuelib/cross_posting.conf
+  /usr/local/var/lib/tuelib/crossposting.conf
 
 Examples:
   cross_posting ping
