@@ -38,6 +38,7 @@
 #include "StringUtil.h"
 #include "SyndicationFormat.h"
 #include "UBTools.h"
+#include "UrlUtil.h"
 #include "XmlWriter.h"
 #include "util.h"
 
@@ -430,12 +431,21 @@ int Main(int argc, char *argv[]) {
         download_feeds = true;
         --argc, ++argv;
         if (argc > 1) {
-            if (StringUtil::StartsWith(argv[1], "--use-web-proxy")) {
-                std::string empty_start, proxy_override;
-                if (StringUtil::SplitOnString(argv[1], "--use-web-proxy=", &empty_start, &proxy_override, /* allow_empty_parts */ true))
-                    params.proxy_host_and_port_ = proxy_override;
-                else
+            const std::string proxy_prefix = "--use-web-proxy";
+            if (StringUtil::StartsWith(argv[1], proxy_prefix)) {
+                std::string proxy_arg(argv[1]);
+                proxy_arg.erase(0, proxy_prefix.length());
+                if (proxy_arg.empty())
                     params.proxy_host_and_port_ = UBTools::GetUBWebProxyURL();
+                else if (proxy_arg.length() > 0 and proxy_arg[0] != '=')
+                    Usage();
+                else {
+                    proxy_arg.erase(0, 1);
+                    if (UrlUtil::IsValidWebUrl(proxy_arg))
+                        params.proxy_host_and_port_ = proxy_arg;
+                    else
+                        Usage();
+                }
 
                 params.ignore_ssl_certificates_ = true;
                 --argc, ++argv;
