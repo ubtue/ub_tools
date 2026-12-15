@@ -59,11 +59,10 @@ public class MultiLanguageQueryParser extends QParser {
         this.newParams = new ModifiableSolrParams();
         this.newParams.add(params);
         schema = request.getSchema();
-        Boolean useDismax = false;
         String[] query = newParams.getParams("q");
         String[] queryFields = newParams.getParams("qf");
 
-        // Check whether we have dismax or edismax
+        // Check whether we have [e]dismax
         //
         // Initially this was done using the qt parameter, but due to
         // changes in VuFind 11.1 this no longer works due to changes to
@@ -73,10 +72,9 @@ public class MultiLanguageQueryParser extends QParser {
         //
         // Since there are some mixed cases now with different values for qt/defType,
         // we just check for qf which exists in all dismax cases.
-        if (queryFields != null) {
-            useDismax = true;
-        } else if (query.length != 1)
-            throw new MultiLanguageQueryParserException("Complex queries are not supported if no dismax parser is used (dismax is not detected due to \"qf\" param is given)");
+        Boolean useDismax = (queryFields != null);
+        if (!useDismax && query != null && query.length != 1)
+            throw new MultiLanguageQueryParserException("Complex queries are not supported if no [e]dismax parser is used (no \"qf\" param is given)");
 
         String[] facetFields = newParams.getParams("facet.field");
 
